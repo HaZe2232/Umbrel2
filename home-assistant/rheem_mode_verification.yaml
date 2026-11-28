@@ -1,0 +1,349 @@
+# Rheem thermostat mode verification
+#
+# Why: the esphome-econet bridge has no Emergency Heat mode, so while the
+# thermostat is in Emergency Heat (STATMODE 5) the HVAC card keeps showing the
+# last mode it understood. On Nov 28 an "Off" sent at 7:14 AM was lost on the
+# EcoNet bus (the bridge was logging bus errors); the thermostat stayed in
+# Emergency Heat and ran the furnace all day while the card said Off.
+#
+# What this does, for every mode (0 Heat, 1 Cool, 2 Heat/Cool, 3 Fan Only,
+# 4 Off, 5 Emergency Heat):
+#   * After any mode change made in Home Assistant, reads the thermostat's real
+#     mode back 20 s later; re-sends the mode up to 3 times if it didn't take,
+#     then sends a time-sensitive iPhone alert.
+#   * Every 10 minutes, reads the real mode, shows it on the dashboard, keeps the
+#     Emergency Heat switch in step, and alerts if the switch or the HVAC card
+#     was showing the wrong mode.
+#
+# UI-created helpers (not in this file):
+#   input_text.rheem_thermostat_mode_actual   "Rheem Thermostat Mode Actual" (max 40)
+#   sensor.master_bedroom_rheem_thermostat_mode  template sensor "Thermostat Mode" on the
+#       Rheem device, state {{ states('input_text.rheem_thermostat_mode_actual') }},
+#       availability: input_text has a non-empty value. Dashboard tile
+#       "Thermostat's real mode" in the Climate section.
+#   The Emergency Heat switch's turn_on now ends with
+#       script.turn_on script.rheem_verify_thermostat_mode {expected: 5}
+#   (see rheem_emergency_heat.yaml).
+#
+# Note: Home Assistant stores each variables block with its keys sorted, so no
+# key in a block reads another key of the same block.
+
+# --- script.rheem_read_thermostat_mode ---
+rheem_read_thermostat_mode:
+  alias: Rheem Read Thermostat Mode
+  description: >-
+    Reads the Rheem thermostat's real mode (STATMODE) over the EcoNet bus, including Emergency Heat, which
+    the HVAC card cannot show. Retries the read up to 3 times, stores the mode in Rheem Thermostat Mode
+    Actual, makes the Emergency Heat switch match the thermostat, and returns {value, name, corrected}.
+    value is -1 if the thermostat did not answer.
+  icon: mdi:thermostat
+  mode: queued
+  max: 10
+  sequence:
+  - variables:
+      value: -1
+      name: ''
+      corrected: none
+  - repeat:
+      sequence:
+      - action: esphome.rheem_read
+        data:
+          datapoint_id: STATMODE
+        response_variable: r
+        continue_on_error: true
+      - variables:
+          value: '{{ r.value | int(-1) if r is defined and r is mapping and ''value'' in r else -1 }}'
+          name: '{{ r.value_string if r is defined and r is mapping and ''value_string'' in r else ''''
+            }}'
+      - if:
+        - condition: template
+          value_template: '{{ value < 0 and repeat.index < 3 }}'
+        then:
+        - delay:
+            seconds: 5
+      until:
+      - condition: template
+        value_template: '{{ value >= 0 or repeat.index >= 3 }}'
+  - if:
+    - condition: template
+      value_template: '{{ value >= 0 }}'
+    then:
+    - variables:
+        name: >-
+          {{ name if name else ['Heat', 'Cool', 'Heat/Cool', 'Fan Only', 'Off', 'Emergency Heat'][value]
+          | default('Mode ' ~ value) }}
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.rheem_thermostat_mode_actual
+      data:
+        value: '{{ name }}'
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: '{{ value == 5 }}'
+        - condition: state
+          entity_id: input_boolean.rheem_emergency_heat_active
+          state: 'off'
+        sequence:
+        - action: input_boolean.turn_on
+          alias: 'Thermostat is in Emergency Heat: show the switch on'
+          target:
+            entity_id: input_boolean.rheem_emergency_heat_active
+        - variables:
+            corrected: eh_on
+      - conditions:
+        - condition: template
+          value_template: '{{ value != 5 }}'
+        - condition: state
+          entity_id: input_boolean.rheem_emergency_heat_active
+          state: 'on'
+        sequence:
+        - action: input_boolean.turn_off
+          alias: 'Thermostat is not in Emergency Heat: show the switch off'
+          target:
+            entity_id: input_boolean.rheem_emergency_heat_active
+        - variables:
+            corrected: eh_off
+  - variables:
+      result:
+        value: '{{ value }}'
+        name: '{{ name }}'
+        corrected: '{{ corrected }}'
+  - stop: done
+    response_variable: result
+
+# --- script.rheem_verify_thermostat_mode ---
+rheem_verify_thermostat_mode:
+  alias: Rheem Verify Thermostat Mode
+  description: >-
+    After a mode change, confirms the Rheem thermostat really switched to the requested mode (0 Heat, 1
+    Cool, 2 Heat/Cool, 3 Fan Only, 4 Off, 5 Emergency Heat). Checks 20 s after the change; if the thermostat
+    is in a different mode it re-sends the mode up to 3 times, then sends a time-sensitive iPhone alert
+    if it still did not switch. Mode restart: a newer request replaces an older check, so an old request
+    is never re-sent.
+  icon: mdi:thermostat-auto
+  mode: restart
+  fields:
+    expected:
+      name: Expected mode
+      description: >-
+        Thermostat mode number that was requested: 0 Heat, 1 Cool, 2 Heat/Cool, 3 Fan Only, 4 Off, 5 Emergency
+        Heat.
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 5
+          step: 1
+          mode: box
+  sequence:
+  - variables:
+      names:
+      - Heat
+      - Cool
+      - Heat/Cool
+      - Fan Only
+      - 'Off'
+      - Emergency Heat
+      want: '{{ expected | int(-1) }}'
+      actual: -1
+      actual_name: ''
+      tries: 0
+  - condition: template
+    value_template: '{{ 0 <= want <= 5 }}'
+  - variables:
+      want_name: '{{ names[want] }}'
+  - repeat:
+      sequence:
+      - if:
+        - condition: template
+          value_template: '{{ repeat.index > 1 }}'
+        then:
+        - action: esphome.rheem_write_enum
+          alias: Re-send the requested mode
+          data:
+            datapoint_id: STATMODE
+            value: '{{ want }}'
+          continue_on_error: true
+      - delay:
+          seconds: 20
+      - action: script.rheem_read_thermostat_mode
+        response_variable: res
+      - variables:
+          actual: '{{ res.value | int(-1) }}'
+          actual_name: '{{ res.name }}'
+          tries: '{{ repeat.index }}'
+      until:
+      - condition: template
+        value_template: '{{ actual == want or repeat.index >= 4 }}'
+  - if:
+    - condition: template
+      value_template: '{{ actual == want }}'
+    then:
+    - if:
+      - condition: template
+        value_template: '{{ tries > 1 }}'
+      then:
+      - action: logbook.log
+        data:
+          name: Rheem thermostat mode
+          message: Switched to {{ want_name }} after {{ tries - 1 }} retr{{ 'y' if tries == 2 else 'ies'
+            }}.
+          entity_id: sensor.master_bedroom_rheem_thermostat_mode
+    else:
+    - variables:
+        message: >-
+          Asked for {{ want_name }}, but the thermostat is still in {{ actual_name if actual >= 0 else 'an
+          unknown mode (it did not answer)' }} after 3 retries. Check the thermostat.
+    - action: logbook.log
+      data:
+        name: Rheem thermostat mode
+        message: '{{ message }}'
+        entity_id: sensor.master_bedroom_rheem_thermostat_mode
+    - action: notify.mobile_app_iphone_18_pro_max
+      continue_on_error: true
+      data:
+        title: Rheem didn't change mode
+        message: '{{ message }}'
+        data:
+          tag: rheem_mode_check
+          push:
+            interruption-level: time-sensitive
+
+# --- automations (automations.yaml list items) ---
+automations:
+  - alias: Rheem Mode Change Verify
+    description: >-
+      Whenever anything in Home Assistant changes the Rheem HVAC mode (the HVAC card, the Emergency Heat
+      switch turning off, a scene, voice, another automation), runs Rheem Verify Thermostat Mode to confirm
+      the thermostat really switched, re-sending the mode up to 3 times and alerting if it never does. Emergency
+      Heat turning on is verified by the Emergency Heat switch itself.
+    mode: queued
+    max: 10
+    trace:
+      stored_traces: 20
+    triggers:
+    - trigger: event
+      event_type: call_service
+      event_data:
+        domain: climate
+        service: set_hvac_mode
+      id: set_mode
+    - trigger: event
+      event_type: call_service
+      event_data:
+        domain: climate
+        service: turn_off
+      id: turn_off
+    conditions:
+    - condition: template
+      alias: The call targets the Rheem HVAC
+      value_template: >-
+        {% set d = trigger.event.data.service_data if trigger.event.data.service_data is mapping else {}
+        %}{% set e = d.get('entity_id', []) %}{{ 'climate.master_bedroom_rheem_hvac' in ([e] if e is string
+        else e) }}
+    actions:
+    - variables:
+        requested: >-
+          {{ 'off' if trigger.id == 'turn_off' else (trigger.event.data.service_data.hvac_mode | default('')
+          | string) }}
+    - variables:
+        expected: '{{ {''heat'': 0, ''cool'': 1, ''heat_cool'': 2, ''fan_only'': 3, ''off'': 4}.get(requested,
+          -1) }}'
+    - condition: template
+      value_template: '{{ expected >= 0 }}'
+    - action: script.turn_on
+      target:
+        entity_id: script.rheem_verify_thermostat_mode
+      data:
+        variables:
+          expected: '{{ expected }}'
+  - alias: Rheem Thermostat Mode Check
+    description: >-
+      Every 10 minutes, and 1 minute after the bridge reconnects to the EcoNet bus, reads the Rheem thermostat's
+      real mode. Keeps the Thermostat Mode sensor and the Emergency Heat switch in step with the thermostat,
+      and sends a time-sensitive iPhone alert when the Emergency Heat switch or the HVAC card was showing
+      the wrong mode. Skipped while a mode change is being verified.
+    mode: single
+    max_exceeded: silent
+    trace:
+      stored_traces: 20
+    triggers:
+    - trigger: time_pattern
+      minutes: /10
+    - trigger: state
+      entity_id: binary_sensor.master_bedroom_rheem_microcontroller_connected
+      to: 'on'
+      for:
+        minutes: 1
+    conditions:
+    - condition: state
+      entity_id: binary_sensor.master_bedroom_rheem_microcontroller_connected
+      state: 'on'
+    - condition: state
+      entity_id: script.rheem_verify_thermostat_mode
+      state: 'off'
+      alias: No mode change is being verified right now
+    actions:
+    - variables:
+        prev_name: '{{ states(''input_text.rheem_thermostat_mode_actual'') }}'
+        card: '{{ states(''climate.master_bedroom_rheem_hvac'') }}'
+        card_name: '{{ state_translated(''climate.master_bedroom_rheem_hvac'') }}'
+        card_age: >-
+          {{ (now() - states.climate.master_bedroom_rheem_hvac.last_changed).total_seconds() | int(0) }}
+    - action: script.rheem_read_thermostat_mode
+      response_variable: res
+    - variables:
+        actual: '{{ res.value | int(-1) }}'
+        actual_name: '{{ res.name }}'
+        corrected: '{{ res.corrected }}'
+        card_value: '{{ {''heat'': 0, ''cool'': 1, ''heat_cool'': 2, ''fan_only'': 3, ''off'': 4}.get(card,
+          -1) }}'
+    - condition: template
+      alias: The thermostat answered
+      value_template: '{{ actual >= 0 }}'
+    - alias: Declared here so the branches below can set it
+      variables:
+        message: ''
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: '{{ corrected == ''eh_on'' }}'
+        sequence:
+        - variables:
+            message: >-
+              The thermostat is in Emergency Heat, but the Emergency Heat switch showed off (the HVAC card
+              shows {{ card_name }}). The switch now shows on.
+      - conditions:
+        - condition: template
+          value_template: '{{ corrected == ''eh_off'' }}'
+        sequence:
+        - variables:
+            message: >-
+              The Emergency Heat switch showed on, but the thermostat is in {{ actual_name }}. The switch
+              now shows off.
+      - conditions:
+        - condition: template
+          alias: HVAC card shows a different mode, not just after a change, and this is new
+          value_template: >-
+            {{ actual != 5 and card_value >= 0 and card_value != actual and card_age > 120 and prev_name
+            != actual_name }}
+        sequence:
+        - variables:
+            message: The HVAC card shows {{ card_name }}, but the thermostat is in {{ actual_name }}.
+      default:
+      - stop: Thermostat and Home Assistant agree
+    - action: logbook.log
+      data:
+        name: Rheem thermostat mode
+        message: '{{ message }}'
+        entity_id: sensor.master_bedroom_rheem_thermostat_mode
+    - action: notify.mobile_app_iphone_18_pro_max
+      continue_on_error: true
+      data:
+        title: Rheem mode mismatch
+        message: '{{ message }}'
+        data:
+          tag: rheem_mode_check
+          push:
+            interruption-level: time-sensitive

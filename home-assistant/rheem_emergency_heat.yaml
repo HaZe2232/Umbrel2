@@ -15,6 +15,9 @@
 #       available: {{ is_state('binary_sensor.master_bedroom_rheem_microcontroller_connected', 'on') }}
 #       turn_on:   esphome.rheem_write_enum {datapoint_id: STATMODE, value: 5}
 #                  + input_boolean.turn_on
+#                  + script.turn_on script.rheem_verify_thermostat_mode {expected: 5}
+#                    (confirms the thermostat really went into Emergency Heat;
+#                    see rheem_mode_verification.yaml)
 #       turn_off:  input_boolean.turn_off
 #                  + climate.set_hvac_mode back to the mode the HVAC card shows
 #                    (the mode it was in before Emergency Heat; 'off' if the
