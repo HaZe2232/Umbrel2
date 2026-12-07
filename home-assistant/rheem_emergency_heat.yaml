@@ -13,7 +13,12 @@
 #     linked to the Rheem device):
 #       state:     {{ is_state('input_boolean.rheem_emergency_heat_active', 'on') }}
 #       available: {{ is_state('binary_sensor.master_bedroom_rheem_microcontroller_connected', 'on') }}
-#       turn_on:   esphome.rheem_write_enum {datapoint_id: STATMODE, value: 5}
+#       turn_on:   script.rheem_apply_emergency_heat_temperature (continue_on_error)
+#                    (Emergency Heat heats to the normal heat setpoint, so set it to
+#                    input_number.rheem_emergency_heat_temperature first; on Dec 6 the
+#                    heat setpoint had been dragged down to 61.1 F and Emergency Heat
+#                    only ran the fan)
+#                  + esphome.rheem_write_enum {datapoint_id: STATMODE, value: 5}
 #                  + input_boolean.turn_on
 #                  + script.turn_on script.rheem_verify_thermostat_mode {expected: 5}
 #                    (confirms the thermostat really went into Emergency Heat;
@@ -46,3 +51,20 @@ actions:
   - action: input_boolean.turn_off
     target:
       entity_id: input_boolean.rheem_emergency_heat_active
+
+# ---------------------------------------------------------------------------
+# Emergency Heat temperature (added Dec 2026)
+#
+# Helper (UI): input_number.rheem_emergency_heat_temperature
+#   "Rheem Emergency Heat Temperature", 60-76 F, step 0.5, slider, set to 70.
+#   Dashboard tile "Emergency Heat temperature" (+/- buttons) in the Climate section.
+#
+# script.rheem_apply_emergency_heat_temperature (mode: restart):
+#   heat_to = input_number value; cool_to = max(current cool setpoint, heat_to + 2)
+#   (the thermostat keeps heat >= 1 F below cool and would otherwise push heat down)
+#   climate.set_temperature target_temp_low: heat_to, target_temp_high: cool_to
+#
+# Automation "Rheem Emergency Heat Temperature Changed" (mode: restart):
+#   trigger: input_number changes (not from/to unavailable/unknown)
+#   condition: input_boolean.rheem_emergency_heat_active is on
+#   actions: delay 3 s (slider debounce), script.rheem_apply_emergency_heat_temperature
