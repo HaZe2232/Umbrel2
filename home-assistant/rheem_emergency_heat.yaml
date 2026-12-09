@@ -53,18 +53,48 @@ actions:
       entity_id: input_boolean.rheem_emergency_heat_active
 
 # ---------------------------------------------------------------------------
-# Emergency Heat temperature (added Dec 2026)
+# Emergency Heat follows the MASTER BEDROOM sensor (added Dec 2026)
 #
-# Helper (UI): input_number.rheem_emergency_heat_temperature
-#   "Rheem Emergency Heat Temperature", 60-76 F, step 0.5, slider, set to 70.
-#   Dashboard tile "Emergency Heat temperature" (+/- buttons) in the Climate section.
+# The Rheem controls on its own sensor in the upstairs hallway (the bedroom runs
+# ~2.5 F warmer). Emergency Heat heats to the Rheem heat setpoint, so Home
+# Assistant drives that setpoint from sensor.master_bedroom_master_bedroom_temperature
+# (SwitchBot Hub 2, reports in ~0.36 F steps, only on change).
+#
+# Helpers (UI):
+#   input_number.rheem_emergency_heat_temperature  "Rheem Emergency Heat Temperature"
+#       60-76 F, step 0.5. Dashboard tile "Emergency Heat bedroom temperature".
+#   input_number.rheem_heat_setpoint_before_emergency_heat  (50-90, step 0.1)
+#   input_number.rheem_cool_setpoint_before_emergency_heat  (50-90, step 0.1)
+#
+# Switch turn_on now:
+#   1. if input_boolean.rheem_emergency_heat_active is off: save the current heat
+#      and cool setpoints into the two "before Emergency Heat" helpers
+#   2. script.rheem_apply_emergency_heat_temperature (continue_on_error)
+#   3. esphome.rheem_write_enum STATMODE 5, 4. flag on,
+#   5. script.turn_on rheem_verify_thermostat_mode {expected: 5}
 #
 # script.rheem_apply_emergency_heat_temperature (mode: restart):
-#   heat_to = input_number value; cool_to = max(current cool setpoint, heat_to + 2)
-#   (the thermostat keeps heat >= 1 F below cool and would otherwise push heat down)
-#   climate.set_temperature target_temp_low: heat_to, target_temp_high: cool_to
+#   target  = Emergency Heat temperature
+#   bedroom = bedroom sensor; usable if it has a value and reported in the last 3 h
+#   heating_now = current heat setpoint >= target + 2
+#   want heat:  bedroom < target - 0.5 -> yes; bedroom >= target -> no;
+#               in between -> keep heating_now; sensor unusable -> fallback
+#   heat_to: yes -> min(target + 4, 78)   (furnace runs; hallway capped at target+4)
+#            no  -> max(target - 6, 55)   (furnace stops; floor if HA is down)
+#            fallback -> target            (hallway thermostat, old behaviour)
+#   only if |heat_to - current| >= 0.6:
+#     climate.set_temperature low: heat_to, high: max(current cool, heat_to + 2)
+#     logbook entry on the Emergency Heat switch
 #
-# Automation "Rheem Emergency Heat Temperature Changed" (mode: restart):
-#   trigger: input_number changes (not from/to unavailable/unknown)
-#   condition: input_boolean.rheem_emergency_heat_active is on
-#   actions: delay 3 s (slider debounce), script.rheem_apply_emergency_heat_temperature
+# Automation "Rheem Emergency Heat Follow Bedroom" (single, silent):
+#   triggers: bedroom temperature changes (not to unavailable/unknown); every 5 min
+#   condition: Emergency Heat flag on -> script.rheem_apply_emergency_heat_temperature
+#
+# Automation "Rheem Emergency Heat Temperature Changed" (restart):
+#   trigger: Emergency Heat temperature changes; condition: flag on
+#   actions: delay 3 s, script.rheem_apply_emergency_heat_temperature
+#
+# Automation "Rheem Emergency Heat Ended Restore Setpoints" (queued):
+#   trigger: input_boolean.rheem_emergency_heat_active on -> off (any cause)
+#   actions: delay 5 s; still off; climate.set_temperature
+#     low: saved heat, high: max(saved cool, saved heat + 1); logbook entry
