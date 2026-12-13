@@ -1,0 +1,54 @@
+# Rheem setpoint rounding
+#
+# The dashboards' thermostat cards step in 0.5 F (configuration.yaml customize,
+# see README). A setpoint that starts off the half-degree grid (wall thermostat,
+# Rheem app, or the bridges' native 0.3 F steps) would make every 0.5 step land on
+# .2/.7 etc. This keeps both Rheems' heat and cool setpoints on whole/half degrees:
+# 10 s after the last change it rounds each to the nearest 0.5 F (cool kept at least
+# 1 F above heat). Values already on the grid are left alone, so it never loops.
+
+alias: Rheem Round Setpoints To Half Degree
+mode: restart
+trace:
+  stored_traces: 20
+triggers:
+  - trigger: state
+    entity_id: [climate.master_bedroom_rheem_hvac, climate.rheem_downstairs_hvac]
+    attribute: target_temp_low
+  - trigger: state
+    entity_id: [climate.master_bedroom_rheem_hvac, climate.rheem_downstairs_hvac]
+    attribute: target_temp_high
+conditions: []
+actions:
+  - alias: Wait until the setpoint stops changing
+    delay:
+      seconds: 10
+  - repeat:
+      for_each: [climate.master_bedroom_rheem_hvac, climate.rheem_downstairs_hvac]
+      sequence:
+        - variables:
+            low: "{{ state_attr(repeat.item, 'target_temp_low') | float(-1) }}"
+            high: "{{ state_attr(repeat.item, 'target_temp_high') | float(-1) }}"
+        - variables:
+            low_r: "{{ (low * 2) | round(0) / 2 }}"
+            high_r: "{{ (high * 2) | round(0) / 2 }}"
+        - variables:
+            high_ok: "{{ [high_r, low_r + 1] | max }}"
+        - if:
+            - alias: Thermostat is reporting and a setpoint is off the half-degree grid
+              condition: template
+              value_template: >-
+                {{ low > 0 and high > 0 and ((low - low_r) | abs > 0.05 or (high - high_ok) | abs > 0.05) }}
+          then:
+            - action: climate.set_temperature
+              target:
+                entity_id: "{{ repeat.item }}"
+              data:
+                target_temp_low: "{{ low_r }}"
+                target_temp_high: "{{ high_ok }}"
+              continue_on_error: true
+            - action: logbook.log
+              data:
+                name: Rheem setpoint rounding
+                entity_id: "{{ repeat.item }}"
+                message: "Rounded to half degrees: heat {{ low }} → {{ low_r }}°F, cool {{ high }} → {{ high_ok }}°F."
