@@ -47,3 +47,21 @@ because HA otherwise parses `"185,100,100,3500"` into a list and the arguments s
   so the downstairs reading has history for the badge, header and trend tile.
 - Note: in the Rheem EcoNet cloud integration the names are swapped — `climate.downstairs_therm`
   ("Downstairs Therm") is the upstairs system and `climate.thermostat` is downstairs.
+
+## Thermostat step size (configuration.yaml)
+
+Both dashboards' thermostat cards step in 0.5 °F. The esphome-econet bridges report a
+0.3 °F step and the template thermostat defaults to whole degrees, so `configuration.yaml`
+overrides the attribute (backup of the previous file: `configuration.yaml.bak`), then
+`homeassistant.reload_core_config` (no restart):
+
+```yaml
+homeassistant:
+  customize:
+    climate.master_bedroom_thermostat:
+      target_temp_step: 0.5
+    climate.master_bedroom_rheem_hvac:
+      target_temp_step: 0.5
+    climate.rheem_downstairs_hvac:
+      target_temp_step: 0.5
+```
