@@ -1,0 +1,129 @@
+# Rheem: whole system follows the MASTER BEDROOM sensor
+#
+# The Rheem thermostat sits in the upstairs hallway and controls on its own
+# sensor; the bedroom (sensor.master_bedroom_master_bedroom_temperature,
+# SwitchBot Hub 2) runs a few degrees different. Home Assistant translates
+# bedroom targets into thermostat setpoints:
+#
+#   thermostat setpoint = bedroom target + (hallway temp - bedroom temp)
+#
+# The thermostat compares the hallway against that setpoint, which is the same
+# as comparing the bedroom against the target, so it heats/cools exactly when
+# the bedroom needs it. Changes are small and gradual (every 5 min, only when off
+# by >= 0.5 F, offset capped at +/-6 F), so the variable-speed heat pump keeps
+# modulating and gas backup is not triggered. Emergency Heat keeps its own
+# bedroom control (rheem_emergency_heat.yaml).
+#
+# Helpers (UI):
+#   input_number.rheem_bedroom_heat_temperature  "Rheem Bedroom Heat Temperature" 55-80 F, 0.5, set 70
+#   input_number.rheem_bedroom_cool_temperature  "Rheem Bedroom Cool Temperature" 62-85 F, 0.5, set 76
+#
+# Template climate (UI, Settings > Helpers > Template > Thermostat), area Master Bedroom:
+#   climate.master_bedroom_thermostat  "Master Bedroom Thermostat"  (unit F, min 55, max 85)
+#   hvac_modes:  ['off', 'heat', 'cool', 'fan_only']   (Heat/Cool deliberately left out)
+#   hvac_mode:   heat while Emergency Heat is on; else the Rheem mode
+#                (heat_cool shown as heat/cool from sensor.master_bedroom_rheem_auto_mode)
+#   set_hvac_mode: if Emergency Heat is on -> switch.turn_off it, wait 2 s;
+#                climate.set_hvac_mode on the Rheem (verified by Rheem Mode Change Verify)
+#   hvac_action: defrosting / heating / cooling / fan / off / idle from the ODU defrost
+#                sensor and sensor.master_bedroom_rheem_operating_mode
+#   current_temperature: bedroom sensor (falls back to the Rheem's own reading)
+#   target_temperature:  Emergency Heat temp while EH is on; bedroom cool target in
+#                        cooling; otherwise bedroom heat target
+#   set_temperature: writes the same helper that target_temperature shows (clamped
+#                    to the helper's range)
+#   availability: {{ has_value('climate.master_bedroom_rheem_hvac') }}
+#
+# Dashboard (Master Bedroom > Climate): thermostat card now uses
+# climate.master_bedroom_thermostat ("Master Bedroom"); "Heat to" / "Cool to"
+# tiles for the two bedroom targets; tile "Hallway (Rheem thermostat, managed)"
+# shows the Rheem's own reading and setpoint.
+#
+# Automation "Rheem Emergency Heat Ended Restore Setpoints" now runs
+# script.rheem_apply_bedroom_setpoints instead of restoring the saved setpoints
+# when the system is back in Heat / Cool / Heat/Cool.
+
+# --- script.rheem_apply_bedroom_setpoints ---
+rheem_apply_bedroom_setpoints:
+  alias: Rheem Apply Bedroom Setpoints
+  icon: mdi:home-thermometer
+  mode: restart
+  sequence:
+    - condition: state
+      entity_id: climate.master_bedroom_rheem_hvac
+      state: [heat, cool, heat_cool]
+    - condition: state
+      entity_id: input_boolean.rheem_emergency_heat_active
+      state: "off"
+    - variables:
+        hallway: "{{ state_attr('climate.master_bedroom_rheem_hvac', 'current_temperature') | float(-100) }}"
+        bedroom_ok: >-
+          {{ has_value('sensor.master_bedroom_master_bedroom_temperature') and
+             (now() - states.sensor.master_bedroom_master_bedroom_temperature.last_reported).total_seconds() < 10800 }}
+        bedroom: "{{ states('sensor.master_bedroom_master_bedroom_temperature') | float(0) }}"
+        heat_t: "{{ states('input_number.rheem_bedroom_heat_temperature') | float(70) }}"
+        cool_t: "{{ states('input_number.rheem_bedroom_cool_temperature') | float(76) }}"
+        cur_low: "{{ state_attr('climate.master_bedroom_rheem_hvac', 'target_temp_low') | float(0) }}"
+        cur_high: "{{ state_attr('climate.master_bedroom_rheem_hvac', 'target_temp_high') | float(0) }}"
+    - variables:
+        offset: >-
+          {% set raw = (hallway - bedroom) if (bedroom_ok and hallway > -100) else 0 %}
+          {{ [[raw, -6] | max, 6] | min | round(1) }}
+    - variables:
+        heat_sp: "{{ [[((heat_t + offset) * 2) | round(0) / 2, 50] | max, 85] | min }}"
+        cool_raw: "{{ [[((cool_t + offset) * 2) | round(0) / 2, 55] | max, 90] | min }}"
+    - variables:
+        cool_sp: "{{ [cool_raw, heat_sp + 2] | max }}"
+    - alias: Only write when a setpoint is off by 0.5 F or more
+      condition: template
+      value_template: "{{ (heat_sp - cur_low) | abs >= 0.5 or (cool_sp - cur_high) | abs >= 0.5 }}"
+    - action: climate.set_temperature
+      target:
+        entity_id: climate.master_bedroom_rheem_hvac
+      data:
+        target_temp_low: "{{ heat_sp }}"
+        target_temp_high: "{{ cool_sp }}"
+    - action: logbook.log
+      data:
+        name: Rheem bedroom control
+        entity_id: climate.master_bedroom_rheem_hvac
+        message: >-
+          {% if bedroom_ok %}Bedroom {{ bedroom }}°F, hallway {{ hallway }}°F (difference {{ offset }}°F){% else %}Bedroom sensor unavailable, using targets directly{% endif %}:
+          thermostat set to {{ heat_sp }}°F heat / {{ cool_sp }}°F cool for bedroom {{ heat_t }}°F heat / {{ cool_t }}°F cool.
+
+# --- automation (automations.yaml list item) ---
+automations:
+  - alias: Rheem Follow Bedroom Sensor
+    mode: restart
+    trace:
+      stored_traces: 20
+    triggers:
+      - trigger: time_pattern
+        minutes: /5
+        id: tick
+      - trigger: state
+        entity_id:
+          - input_number.rheem_bedroom_heat_temperature
+          - input_number.rheem_bedroom_cool_temperature
+        not_from: [unavailable, unknown]
+        not_to: [unavailable, unknown]
+        id: target
+      - trigger: state
+        entity_id: climate.master_bedroom_rheem_hvac
+        to: [heat, cool, heat_cool]
+        id: mode
+    conditions:
+      - condition: state
+        entity_id: climate.master_bedroom_rheem_hvac
+        state: [heat, cool, heat_cool]
+      - condition: state
+        entity_id: input_boolean.rheem_emergency_heat_active
+        state: "off"
+    actions:
+      - if:
+          - condition: trigger
+            id: target
+        then:
+          - delay:
+              seconds: 3
+      - action: script.rheem_apply_bedroom_setpoints
