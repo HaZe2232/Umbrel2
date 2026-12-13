@@ -34,3 +34,16 @@ edited in the HA UI; these files are here so the work isn't lost.
 
 Gotcha: values passed to the shell command are wrapped in single quotes in the scripts,
 because HA otherwise parses `"185,100,100,3500"` into a list and the arguments split.
+
+## Downstairs dashboard (UI-created)
+
+- Dashboard *Downstairs* (`/downstairs-home`), laid out like *Master Bedroom*: header line,
+  badges (downstairs temperature/humidity, outside, rain, lightning), a Climate section for
+  the downstairs Rheem (`climate.rheem_downstairs_hvac`, esphome-econet bridge
+  `rheem-downstairs`: thermostat card, 24 h temperature/humidity trends, HVAC status, fan
+  mode, bridge/alerts/latest alarm/Wi-Fi), Living Room media, Weather and Nowcast.
+- Template sensor `sensor.rheem_downstairs_downstairs_temperature` ("Downstairs Temperature",
+  on the Rheem Downstairs device) = `state_attr('climate.rheem_downstairs_hvac', 'current_temperature')`,
+  so the downstairs reading has history for the badge, header and trend tile.
+- Note: in the Rheem EcoNet cloud integration the names are swapped — `climate.downstairs_therm`
+  ("Downstairs Therm") is the upstairs system and `climate.thermostat` is downstairs.
