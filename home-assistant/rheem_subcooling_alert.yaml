@@ -1,0 +1,82 @@
+# Rheem (upstairs / master) subcooling sensor and high-subcooling alert
+#
+# Reference copy. Both live in Home Assistant already: the sensor is a
+# Template helper (Settings -> Devices & services -> Helpers), linked to the
+# Rheem device; the automation is a UI automation.
+#
+# Subcooling = condensing temperature for the high-side pressure (R-410A
+# pressure/temperature table, psig -> deg F, linear between 10 deg F points)
+# minus the liquid-line temperature at the outdoor unit. The sensor is
+# unavailable while the compressor is off or the unit is defrosting, when the
+# number means nothing.
+#
+# Why: in heat mode the high side and subcooling climb once the outdoor
+# expansion valve closes to its 10% floor (Dec 11: 602 psi / ~72 F subcooling;
+# Dec 12: 405 psi / 46 F at a steady 2,100 rpm). Normal heat-mode runs sit at
+# 1-3 F; cooling runs at 8-12 F. The alert catches a repeat with the readings a
+# technician needs. Superheat already exists as the unit's own sensor:
+# sensor.master_bedroom_rheem_odu_expansion_valve_super_heat (setpoint 6 F).
+
+# --- Template helper (sensor) ------------------------------------------------
+# Name: Rheem ODU subcooling  ->  sensor.master_bedroom_rheem_odu_subcooling
+# Unit: °F   State class: measurement   Icon: mdi:thermometer-minus
+# Device: Rheem (esphome-econet)
+#
+# State template:
+#   {% set p = states('sensor.master_bedroom_rheem_odu_pressure_liquid') | float(none) %}
+#   {% set llt = states('sensor.master_bedroom_rheem_odu_liquid_line_temp') | float(none) %}
+#   {% set pts = [[48.4,0],[62.2,10],[78.4,20],[97.6,30],[118.0,40],[142.2,50],
+#                 [169.6,60],[200.6,70],[235.3,80],[274.1,90],[317.4,100],
+#                 [365.1,110],[417.4,120],[474.9,130],[537.6,140],[606.0,150],
+#                 [680.0,160]] %}
+#   {% set ns = namespace(t=none) %}
+#   {% if p is not none %}
+#     {% for i in range(pts | length - 1) %}
+#       {% if ns.t is none and pts[i][0] <= p <= pts[i + 1][0] %}
+#         {% set ns.t = pts[i][1] + (p - pts[i][0]) * (pts[i + 1][1] - pts[i][1])
+#                        / (pts[i + 1][0] - pts[i][0]) %}
+#       {% endif %}
+#     {% endfor %}
+#   {% endif %}
+#   {{ (ns.t - llt) | round(1) if ns.t is not none and llt is not none else none }}
+#
+# Availability template (Additional options):
+#   {{ states('sensor.master_bedroom_rheem_odu_inverter_crank_speed') | float(0) > 0
+#      and is_state('binary_sensor.master_bedroom_rheem_odu_defrost', 'off') }}
+
+# --- Automation ----------------------------------------------------------------
+alias: "Rheem master: high subcooling alert"
+description: >-
+  Phone alert when the upstairs heat pump's subcooling stays above 25 °F for
+  5 minutes while the compressor runs (liquid backing up in the condensing
+  coil). Sensor is unavailable when the compressor is off or defrosting. The
+  2-hour delay at the end is a cooldown: mode single drops re-triggers while
+  it waits.
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.master_bedroom_rheem_odu_subcooling
+    above: 25
+    for:
+      minutes: 5
+conditions: []
+actions:
+  - alias: Send the reading to the iPhone
+    action: notify.mobile_app_iphone_18_pro_max
+    data:
+      title: "Rheem upstairs: high subcooling"
+      message: >-
+        Subcooling {{ states('sensor.master_bedroom_rheem_odu_subcooling') }}°F
+        for 5+ min. High side {{ states('sensor.master_bedroom_rheem_odu_pressure_liquid') | float(0) | round(0) }} psi,
+        liquid line {{ states('sensor.master_bedroom_rheem_odu_liquid_line_temp') | float(0) | round(0) }}°F,
+        compressor {{ states('sensor.master_bedroom_rheem_odu_inverter_crank_speed') | float(0) | round(0) }} rpm,
+        expansion valve {{ states('sensor.master_bedroom_rheem_odu_expansion_valve_current_position') | float(0) | round(0) }}%,
+        outdoor {{ states('sensor.master_bedroom_rheem_odu_outside_air_temperature') | float(0) | round(0) }}°F,
+        mode {{ states('sensor.master_bedroom_rheem_operating_mode') }}.
+      data:
+        tag: rheem-subcooling
+        group: rheem
+  - alias: "Cooldown: ignore new triggers for 2 hours"
+    delay:
+      hours: 2
