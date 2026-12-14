@@ -39,7 +39,8 @@
 # tiles for the two bedroom targets; tile "Hallway (Rheem thermostat, managed)"
 # shows the Rheem's own reading and setpoint. Tile "Fan speed" under it sets the
 # Rheem fan mode with a climate-fan-modes dropdown (Automatic, Speed 1 (Low) ..
-# Speed 5 (High)) and shows hvac_action.
+# Speed 5 (High)) and shows hvac_action. Tile "Fan duty cycle" under that sets
+# select.master_bedroom_rheem_fan_duty_cycle (Continuous, Timed 10-40 min).
 #
 # Automation "Rheem Emergency Heat Ended Restore Setpoints" now runs
 # script.rheem_apply_bedroom_setpoints instead of restoring the saved setpoints
