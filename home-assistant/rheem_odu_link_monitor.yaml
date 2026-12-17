@@ -20,6 +20,9 @@
 #      seen: ~21 s), so 2 minutes without a report means the ODU link is down.
 #      If the bridge itself is off the bus or offline, the sensor goes
 #      unavailable instead, so bridge problems don't look like ODU dropouts.
+#      Downstairs copy: same templates on the Rheem Downstairs device with
+#      rheem_downstairs_* entities -> binary_sensor.rheem_downstairs_odu_link
+#      (sensor only; the monitor automation below watches upstairs only).
 #
 #   2. input_datetime.rheem_odu_link_lost_at (date + time): when the last ODU
 #      report arrived before a dropout, used to work out how long it lasted.

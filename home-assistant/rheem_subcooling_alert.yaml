@@ -43,6 +43,17 @@
 # Availability template (Additional options):
 #   {{ states('sensor.master_bedroom_rheem_odu_inverter_crank_speed') | float(0) > 0
 #      and is_state('binary_sensor.master_bedroom_rheem_odu_defrost', 'off') }}
+#
+# Downstairs copy (Template helper, same state and availability templates with
+# every sensor.master_bedroom_rheem_* / binary_sensor.master_bedroom_rheem_*
+# swapped for rheem_downstairs_*):
+#   Name: ODU subcooling  ->  sensor.rheem_downstairs_odu_subcooling
+#   Unit: °F   State class: measurement   Icon: mdi:thermometer-minus
+#   Device: Rheem Downstairs (esphome-econet bridge rheem-downstairs)
+#   No alert automation for downstairs (the one below is upstairs only).
+#
+# Dec 16, 2026: a technician found the upstairs system's refrigerant
+# overcharged and corrected it; readings above are from before that visit.
 
 # --- Automation ----------------------------------------------------------------
 alias: "Rheem master: high subcooling alert"

@@ -48,6 +48,12 @@ because HA otherwise parses `"185,100,100,3500"` into a list and the arguments s
 - Template sensor `sensor.rheem_downstairs_downstairs_temperature` ("Downstairs Temperature",
   on the Rheem Downstairs device) = `state_attr('climate.rheem_downstairs_hvac', 'current_temperature')`,
   so the downstairs reading has history for the badge, header and trend tile.
+- Matching sensors on both Rheems: each bridge has *ODU subcooling* and *ODU Link*
+  (`sensor.rheem_downstairs_odu_subcooling`, `binary_sensor.rheem_downstairs_odu_link`,
+  copies of the upstairs ones), and upstairs has *Hallway Temperature*
+  (`sensor.master_bedroom_rheem_hallway_temperature` = the upstairs thermostat's own
+  reading), the counterpart of *Downstairs Temperature*. The subcooling alert, ODU link
+  monitor and compressor-started alert still watch the upstairs unit only.
 - Note: in the Rheem EcoNet cloud integration the names are swapped — `climate.downstairs_therm`
   ("Downstairs Therm") is the upstairs system and `climate.thermostat` is downstairs.
 
