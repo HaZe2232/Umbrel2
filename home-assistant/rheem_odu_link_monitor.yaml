@@ -22,7 +22,7 @@
 #      unavailable instead, so bridge problems don't look like ODU dropouts.
 #      Downstairs copy: same templates on the Rheem Downstairs device with
 #      rheem_downstairs_* entities -> binary_sensor.rheem_downstairs_odu_link
-#      (sensor only; the monitor automation below watches upstairs only).
+#      (watched by its own copy of the monitor; see the end of this file).
 #
 #   2. input_datetime.rheem_odu_link_lost_at (date + time): when the last ODU
 #      report arrived before a dropout, used to work out how long it lasted.
@@ -88,7 +88,7 @@ actions:
           - action: notify.mobile_app_iphone_18_pro_max
             continue_on_error: true
             data:
-              title: Rheem outdoor unit link lost
+              title: Rheem upstairs outdoor unit link lost
               message: "{{ message }}"
               data:
                 tag: rheem_odu_link
@@ -117,9 +117,20 @@ actions:
           - action: notify.mobile_app_iphone_18_pro_max
             continue_on_error: true
             data:
-              title: Rheem outdoor unit link back
+              title: Rheem upstairs outdoor unit link back
               message: "{{ message }}"
               data:
                 tag: rheem_odu_link
                 push:
                   interruption-level: passive
+
+# --- Downstairs copy -----------------------------------------------------------
+# A second UI automation, identical except for the entities, title and tag:
+#   Alias: Rheem Downstairs ODU Link Monitor
+#          -> automation.rheem_downstairs_odu_link_monitor
+#   Trigger: binary_sensor.rheem_downstairs_odu_link
+#   Lost-at helper: input_datetime.rheem_downstairs_odu_link_lost_at (date + time)
+#   Every sensor.master_bedroom_rheem_* -> sensor.rheem_downstairs_*,
+#   climate.master_bedroom_rheem_hvac -> climate.rheem_downstairs_hvac,
+#   input_boolean.rheem_emergency_heat_active -> input_boolean.rheem_downstairs_emergency_heat_active
+#   Titles: 'Rheem downstairs outdoor unit link lost/back'; tag rheem_downstairs_odu_link

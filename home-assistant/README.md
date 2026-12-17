@@ -53,7 +53,8 @@ because HA otherwise parses `"185,100,100,3500"` into a list and the arguments s
   copies of the upstairs ones), and upstairs has *Hallway Temperature*
   (`sensor.master_bedroom_rheem_hallway_temperature` = the upstairs thermostat's own
   reading), the counterpart of *Downstairs Temperature*. The subcooling alert, ODU link
-  monitor and compressor-started alert still watch the upstairs unit only.
+  monitor and compressor-started alert each have a downstairs copy; notification titles
+  say *upstairs* or *downstairs*.
 - Note: in the Rheem EcoNet cloud integration the names are swapped — `climate.downstairs_therm`
   ("Downstairs Therm") is the upstairs system and `climate.thermostat` is downstairs.
 

@@ -50,7 +50,9 @@
 #   Name: ODU subcooling  ->  sensor.rheem_downstairs_odu_subcooling
 #   Unit: °F   State class: measurement   Icon: mdi:thermometer-minus
 #   Device: Rheem Downstairs (esphome-econet bridge rheem-downstairs)
-#   No alert automation for downstairs (the one below is upstairs only).
+#   Alert: automation.rheem_downstairs_high_subcooling_alert, the automation
+#   below with rheem_downstairs_* entities, title 'Rheem downstairs: high
+#   subcooling' and tag rheem-downstairs-subcooling.
 #
 # Dec 16, 2026: a technician found the upstairs system's refrigerant
 # overcharged and corrected it; readings above are from before that visit.

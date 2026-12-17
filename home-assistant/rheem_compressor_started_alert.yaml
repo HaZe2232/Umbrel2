@@ -47,10 +47,21 @@ actions:
   - alias: Tell the iPhone
     action: notify.mobile_app_iphone_18_pro_max
     data:
-      title: "{{ '⚠️ Compressor ran during Emergency Heat' if emergency else 'Rheem compressor started' }}"
+      title: "{{ '⚠️ Upstairs compressor ran during Emergency Heat' if emergency else 'Rheem upstairs compressor started' }}"
       message: "{{ started }} · {{ mode }}, stage {{ stage }} · {{ outdoor }}°F outside"
       data:
         tag: rheem_compressor_started
         group: rheem
         push:
           interruption-level: "{{ 'time-sensitive' if emergency else 'passive' }}"
+
+# --- Downstairs copy -----------------------------------------------------------
+# A second UI automation, identical except for the entities, title and tag:
+#   Alias: Rheem Downstairs Compressor Started Alert
+#          -> automation.rheem_downstairs_compressor_started_alert
+#   Trigger: sensor.rheem_downstairs_compressor_stage (not_from/to 1.0, 2.0)
+#   Emergency flag: input_boolean.rheem_downstairs_emergency_heat_active
+#   Mode / outdoor: sensor.rheem_downstairs_operating_mode,
+#                   sensor.rheem_downstairs_odu_outside_air_temperature
+#   Title: 'Rheem downstairs compressor started' (or '⚠️ Downstairs compressor
+#          ran during Emergency Heat'); tag rheem_downstairs_compressor_started
