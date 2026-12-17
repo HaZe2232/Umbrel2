@@ -9,8 +9,9 @@
 #
 # The thermostat compares the hallway against that setpoint, which is the same
 # as comparing the bedroom against the target, so it heats/cools exactly when
-# the bedroom needs it. Changes are small and gradual (every 5 min, only when off
-# by >= 0.5 F, offset capped at +/-6 F), so the variable-speed heat pump keeps
+# the bedroom needs it. Changes are small and gradual (checked on every new
+# bedroom reading once readings settle for 30 s, plus every 5 min; written only
+# when off by >= 0.5 F; offset capped at +/-6 F), so the variable-speed heat pump keeps
 # modulating and gas backup is not triggered. Emergency Heat keeps its own
 # bedroom control (rheem_emergency_heat.yaml).
 #
@@ -107,6 +108,10 @@ automations:
         minutes: /5
         id: tick
       - trigger: state
+        entity_id: sensor.master_bedroom_master_bedroom_temperature
+        not_to: [unavailable, unknown]
+        id: bedroom
+      - trigger: state
         entity_id:
           - input_number.rheem_bedroom_heat_temperature
           - input_number.rheem_bedroom_cool_temperature
@@ -131,4 +136,11 @@ automations:
         then:
           - delay:
               seconds: 3
+      - alias: "New bedroom reading: wait until readings settle for 30 s"
+        if:
+          - condition: trigger
+            id: bedroom
+        then:
+          - delay:
+              seconds: 30
       - action: script.rheem_apply_bedroom_setpoints
