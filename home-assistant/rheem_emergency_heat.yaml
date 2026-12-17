@@ -75,7 +75,7 @@ actions:
 #
 # script.rheem_apply_emergency_heat_temperature (mode: restart):
 #   target  = Emergency Heat temperature
-#   bedroom = bedroom sensor; usable if it has a value and reported in the last 3 h
+#   bedroom = bedroom sensor; usable whenever it is online (falls back only if unavailable/unknown)
 #   heating_now = current heat setpoint >= target + 2
 #   want heat:  bedroom < target - 0.5 -> yes; bedroom >= target -> no;
 #               in between -> keep heating_now; sensor unusable -> fallback
