@@ -78,8 +78,20 @@ rheem_apply_bedroom_setpoints:
     - variables:
         heat_sp: "{{ [[((heat_t + offset) * 2) | round(0) / 2, 50] | max, 85] | min }}"
         cool_raw: "{{ [[((cool_t + offset) * 2) | round(0) / 2, 55] | max, 90] | min }}"
-    - variables:
-        cool_sp: "{{ [cool_raw, heat_sp + 2] | max }}"
+    # The 2 F gap between the setpoints is kept by moving the one for the mode
+    # NOT in use. In Cool the cool setpoint stays as computed and heat drops if
+    # needed, so a bedroom heat target above the cool target (e.g. 72 heat /
+    # 66 cool) cannot hold off cooling. Fixed Dec 23 2026: before, cool was
+    # always raised to heat + 2, which parked it at 70.5 F with the hallway at
+    # 68.7 F, so lowering the bedroom cool target did nothing.
+    # Note: when both setpoints drop a lot in one write, the Rheem can keep its
+    # old cool setpoint; the 5-minute backstop run writes it again and it takes.
+    - alias: "Heat and Heat/Cool: raise cool to 2 F above heat if needed. Cool: keep cool as set"
+      variables:
+        cool_sp: "{{ cool_raw if is_state('climate.master_bedroom_rheem_hvac', 'cool') else [cool_raw, heat_sp + 2] | max }}"
+    - alias: "Cool: move the unused heat setpoint to 2 F below cool if needed"
+      variables:
+        heat_sp: "{{ ([heat_sp, cool_sp - 2] | min) if is_state('climate.master_bedroom_rheem_hvac', 'cool') else heat_sp }}"
     - alias: Only write when a setpoint is off by 0.5 F or more
       condition: template
       value_template: "{{ (heat_sp - cur_low) | abs >= 0.5 or (cool_sp - cur_high) | abs >= 0.5 }}"
