@@ -75,3 +75,25 @@ homeassistant:
     climate.rheem_downstairs_hvac:
       target_temp_step: 0.5
 ```
+
+## HomeKit Bridge for Siri (UI-created, Dec 2026)
+
+- Integration *HomeKit Bridge* ("HASS Bridge:21064"), bridge mode, **include** list only
+  (it first went in with every domain and hit Apple's 150-accessory limit):
+  - `climate.master_bedroom_thermostat` (the bedroom-following thermostat, as a Thermostat
+    accessory; the raw `climate.master_bedroom_rheem_hvac` is left out on purpose, because the
+    bedroom-control script would overwrite any setpoint Siri wrote to it)
+  - `climate.rheem_downstairs_hvac` (Thermostat accessory)
+  - `switch.master_bedroom_rheem_emergency_heat`, `switch.rheem_downstairs_emergency_heat`
+  - `humidifier.whole_home_home_whole_home_e130w` (AprilAire E130W, via AprilAire Cloud)
+  - `cover.honeycombblind_0001`–`0004` (Back Left, Back Middle, Back Right, Slider)
+  - `cover.left_window_curtain` and the four corrected bathroom shade templates
+    (`cover.middle_left_window_bathroom_middle_left`, `cover.middle_window_bathroom_middle`,
+    `cover.middle_right_window_bathroom_middle_right`, `cover.right_window_bathroom_right`;
+    their raw localtuya covers run backwards and stay out)
+  - `light.garden_spots` (group; the individual spots are left out)
+- Renamed for Siri (display names only, entity IDs unchanged): Tuya devices *Middle Left /
+  Middle / Middle Right / Right Window* -> *Bathroom Middle Left / Middle / Middle Right / Right
+  Shade*, with the template cover as each device's main entity; AprilAire device -> *Dehumidifier*;
+  `climate.rheem_downstairs_hvac` -> *Rheem Downstairs Thermostat*.
+- Rooms are set in the Apple Home app (HomeKit Bridge cannot set them).
