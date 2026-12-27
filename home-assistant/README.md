@@ -99,3 +99,17 @@ homeassistant:
   Shade*, with the template cover as each device's main entity; AprilAire device -> *Dehumidifier*;
   `climate.rheem_downstairs_hvac` -> *Rheem Downstairs Thermostat*.
 - Rooms are set in the Apple Home app (HomeKit Bridge cannot set them).
+
+## DNS fallback turned off (Supervisor DNS plugin, Dec 2026)
+
+UniFi Insights showed 10,000+ blocked flows from `homeassistant` to `1.0.0.1` and
+"ping2.ui.com (1.1.1.1)", service DNS over TLS, blocked by the IoT network's `dns`
+firewall policy. UniFi just labels Cloudflare's 1.1.1.1 as ping2.ui.com; nothing in
+HA talks to Ubiquiti. The HA DNS plugin (CoreDNS) falls back to Cloudflare over
+DNS-over-TLS (port 853) when the local servers (192.168.1.1, 192.168.30.53) have no
+answer. Here that was reverse (PTR) lookups for 192.168.2.x IoT devices: each one
+timed out after 30 s against the blocked 853 and was retried.
+
+Fix: `fallback: false` on the DNS plugin (same as `ha dns options --fallback=false`
+in the Terminal app). Undo with `ha dns options --fallback=true`. With external DNS
+blocked by the firewall the fallback could never succeed, so nothing is lost.
