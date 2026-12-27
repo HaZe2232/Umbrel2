@@ -1,0 +1,86 @@
+# Rheem master: Fan Only starts at Speed 3
+#
+# Why: the master Rheem thermostat puts the fan on Speed 1 (Low) by itself 1-5 s
+# after Fan Only starts (seen all 7 times, Dec 24-27). "Automatic" means "blower
+# only while heating/cooling", so it is meaningless in Fan Only and the
+# thermostat won't keep it (picked twice in Fan Only, back to Low within ~5 s).
+# A speed picked in Fan Only does stick until the mode changes; leaving Fan Only
+# puts the fan back to Automatic. Measured airflow: Low ~430 CFM, Speed 5 ~980 CFM.
+#
+# Wanted: Automatic unless changed by hand; in Fan Only start at Speed 3, not Low.
+# Nothing is remembered between runs. Heat / Cool / Off are left alone.
+#
+# Helper (UI: Settings > Helpers), set to "Speed 3 (Medium)":
+#   input_select.rheem_fan_only_speed  "Rheem Fan Only start speed"
+#   options: Speed 1 (Low), Speed 2 (Medium Low), Speed 3 (Medium),
+#            Speed 4 (Medium High), Speed 5 (High)
+#   Change the start speed there; no automation edit needed.
+
+alias: "Rheem master: Fan Only starts at Speed 3"
+description: >-
+  When the master Rheem is switched to Fan Only, the thermostat sets the fan to
+  Speed 1 (Low) on its own 1-5 seconds later, because 'Automatic' (blower only
+  while heating or cooling) means nothing in Fan Only and it will not keep it.
+  This waits for that, then sets the speed in 'Rheem Fan Only start speed'
+  (Speed 3) instead. It runs only when Fan Only starts, and only replaces the
+  thermostat's own Low/Automatic, so any speed picked after that stays. Nothing
+  is remembered between runs. Heat, Cool and Off are not touched: the thermostat
+  puts the fan back to Automatic itself when Fan Only ends. A return from
+  unavailable is ignored so a bridge dropout does not undo a speed that was
+  picked.
+mode: restart
+triggers:
+  - trigger: state
+    entity_id: climate.master_bedroom_rheem_hvac
+    to: fan_only
+    not_from: [unavailable, unknown]
+conditions: []
+actions:
+  - variables:
+      climate_entity: climate.master_bedroom_rheem_hvac
+      start_speed: "{{ states('input_select.rheem_fan_only_speed') }}"
+  - wait_template: "{{ state_attr(climate_entity, 'fan_mode') not in ['Automatic', none] }}"
+    timeout: "00:00:15"
+    continue_on_timeout: true
+    note: >-
+      Let the thermostat put in its own default (Low) first, or it would
+      overwrite the start speed.
+  - delay: "00:00:02"
+  - condition: state
+    entity_id: climate.master_bedroom_rheem_hvac
+    state: fan_only
+  - condition: state
+    entity_id: climate.master_bedroom_rheem_hvac
+    attribute: fan_mode
+    state: ["Automatic", "Speed 1 (Low)"]
+    alias: Still on the thermostat's default, not a speed someone already picked
+  - note: Two tries; the EcoNet bus sometimes drops a write.
+    repeat:
+      sequence:
+        - action: climate.set_fan_mode
+          target:
+            entity_id: climate.master_bedroom_rheem_hvac
+          data:
+            fan_mode: "{{ start_speed }}"
+          continue_on_error: true
+        - wait_template: "{{ state_attr(climate_entity, 'fan_mode') == start_speed }}"
+          timeout: "00:00:20"
+      until:
+        - condition: or
+          conditions:
+            - "{{ state_attr(climate_entity, 'fan_mode') == start_speed }}"
+            - "{{ repeat.index >= 2 }}"
+            - condition: not
+              conditions:
+                - condition: state
+                  entity_id: climate.master_bedroom_rheem_hvac
+                  state: fan_only
+  - action: logbook.log
+    data:
+      name: Rheem fan
+      entity_id: climate.master_bedroom_rheem_hvac
+      message: >-
+        {{ 'Fan Only started at ' ~ start_speed
+        if state_attr(climate_entity, 'fan_mode') == start_speed
+        else 'Fan Only: thermostat did not take ' ~ start_speed ~ ' (it shows '
+        ~ state_attr(climate_entity, 'fan_mode') ~ ')' }}
