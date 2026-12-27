@@ -1,0 +1,199 @@
+# Rheem: furnace only below 40°F outside (both units)
+#
+# Why: each Rheem picks heat pump or furnace from its own outdoor-unit air
+# sensor (heat pump locked out below 40°F, furnace locked out above 44°F).
+# An idle unit's sensor sits in the sun and reads up to ~6°F high (10am-3pm
+# p90 +2.5 / +3.2°F vs the Ambient station; matches within ~0.3°F at night).
+# On cold sunny days the unit saw >40, started the heat pump, the fan pulled
+# real air over the sensor within 3-4 minutes, it dropped below 40 and the
+# unit switched to the furnace. Dec 19: 7 (master) and 3 (downstairs) such
+# 3-4 minute heat pump runs at a real 35-36°F. The other unit running does
+# NOT warm the sensor in heating (23 downstairs starts with master idle:
+# master sensor -0.2°F on average over 10 min).
+#
+# Fix here: go by the Ambient station (sensor.haze_x_temperature) and push
+# the lockouts so the units' own sensors can't pick the heat pump.
+# The real fix is still shading/moving the outdoor sensors.
+#
+# Threshold helper (UI: Settings > Helpers > Threshold), linked to the Haze_x device:
+#   Name:        Outdoor too cold for heat pumps
+#   Entity:      binary_sensor.haze_x_outdoor_too_cold_for_heat_pumps
+#   Source:      sensor.haze_x_temperature
+#   Lower:       41, hysteresis 1  -> on below 40°F, off above 42°F
+#
+# Lockout numbers (esphome-econet), limits: heat pump 0-55, furnace 0-56.
+# The thermostats keep furnace lockout >= heat pump lockout + 2 (writing a
+# heat pump lockout of 55 bumped the furnace lockout 56 -> 57), so the forced
+# pair is 54 / 56.
+#
+# Undo: turn this automation off, then set both units back to heat pump
+# lockout 40 / furnace lockout 44 (heat pump first). Turning it off while in
+# cold mode leaves them at 54 / 56 (furnace only).
+
+alias: "Rheem: furnace only below 40°F outside"
+description: >-
+  Both Rheem units pick heat pump or furnace from their own outdoor air sensor
+  (heat pump locked out below 40°F, furnace locked out above 44°F). An idle
+  unit's sensor reads up to 6°F high in the sun, so on cold sunny days the heat
+  pumps started for 3-4 minutes and then switched to the furnace. This goes by
+  the Ambient station instead. When 'Outdoor too cold for heat pumps' has been
+  on for 15 minutes (below 40°F; it turns off above 42°F), both units get heat
+  pump lockout 54°F and furnace lockout 56°F, which means furnace only whatever
+  their sensor reads. When it has been off or unavailable for 15 minutes,
+  settings at those forced values go back to 40°F / 44°F. Writes go furnace
+  first when locking out and heat pump first when restoring, and stop at the
+  first write that does not take, so no unit is ever left with its heat pump
+  lockout above its furnace lockout (that combination would allow neither).
+  The thermostats keep the furnace lockout at least 2°F above the heat pump
+  lockout (setting 55 pushed the furnace lockout from 56 to 57), so the forced
+  pair keeps that 2°F gap. The normal values are fixed here rather than taken
+  from a snapshot scene, because a snapshot does not survive a restart and this
+  mode can last for days. An hourly check re-applies the right settings if a
+  write was missed.
+mode: queued
+max: 5
+max_exceeded: silent
+trace:
+  stored_traces: 30
+variables:
+  cold_sensor: binary_sensor.haze_x_outdoor_too_cold_for_heat_pumps
+  normal_hp: 40
+  normal_furnace: 44
+  forced_hp: 54
+  forced_furnace: 56
+  units:
+    - name: Master
+      hp: number.master_bedroom_rheem_heat_pump_lockout_temperature
+      furnace: number.master_bedroom_rheem_furnace_lockout_temperature
+    - name: Downstairs
+      hp: number.rheem_downstairs_heat_pump_lockout_temperature
+      furnace: number.rheem_downstairs_furnace_lockout_temperature
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.haze_x_outdoor_too_cold_for_heat_pumps
+    to: "on"
+    for: {minutes: 15}
+    id: cold
+    note: Ambient station below 40°F for 15 minutes.
+  - trigger: state
+    entity_id: binary_sensor.haze_x_outdoor_too_cold_for_heat_pumps
+    to: "off"
+    for: {minutes: 15}
+    id: warm
+    note: >-
+      Ambient station back above 42°F for 15 minutes (to-only, so a return from
+      unavailable also counts).
+  - trigger: state
+    entity_id: binary_sensor.haze_x_outdoor_too_cold_for_heat_pumps
+    to: [unavailable, unknown]
+    for: {minutes: 15}
+    id: no_data
+    note: "No outdoor reading: hand control back to the units' own sensors."
+  - trigger: homeassistant
+    event: start
+    id: check
+  - trigger: time_pattern
+    minutes: 7
+    id: check
+    note: Hourly backstop for a write that did not take or a unit that was offline.
+conditions: []
+actions:
+  - variables:
+      run_kind: "{{ trigger.id | default('manual') }}"
+  - variables:
+      desired: >-
+        {% set s = states(cold_sensor) %}
+        {% set obj = expand(cold_sensor) | first | default(none) %}
+        {% set held = obj is not none and (now() - obj.last_changed).total_seconds() >= 900 %}
+        {% if run_kind == 'cold' %}cold
+        {% elif run_kind in ['warm', 'no_data'] %}normal
+        {% elif run_kind == 'check' and not held %}none
+        {% elif s == 'on' %}cold
+        {% else %}normal{% endif %}
+    note: >-
+      cold = furnace only, normal = put back 40/44, none = the cold sensor
+      changed under 15 minutes ago (the transition triggers handle that).
+  - variables:
+      offline: >-
+        {% set ns = namespace(out=[]) %}
+        {% for u in units %}
+          {% if not (has_value(u.hp) and has_value(u.furnace)) %}
+            {% set ns.out = ns.out + [u.name] %}
+          {% endif %}
+        {% endfor %}{{ ns.out }}
+      # Ordered write list. Cold: furnace lockout first, then heat pump.
+      # Normal: heat pump first, then furnace, and only for values still at
+      # (or above) the forced setting, so manual tweaks are left alone.
+      steps: >-
+        {% set ns = namespace(out=[]) %}
+        {% for u in units %}
+          {% if has_value(u.hp) and has_value(u.furnace) %}
+            {% if desired == 'cold' %}
+              {% if states(u.furnace) | float(0) != forced_furnace %}
+                {% set ns.out = ns.out + [{'entity': u.furnace, 'value': forced_furnace}] %}
+              {% endif %}
+              {% if states(u.hp) | float(0) != forced_hp %}
+                {% set ns.out = ns.out + [{'entity': u.hp, 'value': forced_hp}] %}
+              {% endif %}
+            {% elif desired == 'normal' %}
+              {% if states(u.hp) | float(0) >= forced_hp %}
+                {% set ns.out = ns.out + [{'entity': u.hp, 'value': normal_hp}] %}
+              {% endif %}
+              {% if states(u.furnace) | float(0) >= forced_furnace %}
+                {% set ns.out = ns.out + [{'entity': u.furnace, 'value': normal_furnace}] %}
+              {% endif %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}{{ ns.out }}
+  - if:
+      - "{{ desired == 'none' or steps | count == 0 }}"
+    then:
+      - stop: Nothing to change
+  - repeat:
+      for_each: "{{ steps }}"
+      sequence:
+        - variables:
+            ent: "{{ repeat.item.entity }}"
+            val: "{{ repeat.item.value }}"
+        - note: Up to 3 tries; the EcoNet bus sometimes drops a write.
+          repeat:
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: "{{ ent }}"
+                data:
+                  value: "{{ val }}"
+                continue_on_error: true
+              - wait_template: "{{ states(ent) | float(-1) == val | float }}"
+                timeout: "00:00:30"
+            until:
+              - "{{ states(ent) | float(-1) == val | float or repeat.index >= 3 }}"
+        - if:
+            - "{{ states(ent) | float(-1) != val | float }}"
+          note: >-
+            Stopping here keeps the safe order: never a heat pump lockout above
+            the furnace lockout.
+          then:
+            - if:
+                - "{{ run_kind != 'check' }}"
+              then:
+                - action: notify.mobile_app_iphone_18_pro_max
+                  data:
+                    title: Rheem lockout not set
+                    message: >-
+                      {{ state_attr(ent, 'friendly_name') }} would not change to
+                      {{ val }}°F after 3 tries (it reads {{ states(ent) }}). The
+                      remaining changes were skipped, so heat still works; the
+                      hourly check will try again.
+                    data:
+                      tag: rheem-lockout
+            - stop: A lockout write did not take
+              error: true
+  - action: logbook.log
+    data:
+      name: Rheem lockouts
+      entity_id: "{{ cold_sensor }}"
+      message: >-
+        {{ 'set to furnace only (heat pumps locked out)' if desired == 'cold'
+        else 'back to normal 40/44' }}, outdoor {{ states('sensor.haze_x_temperature') }}°F
+        {{- '; offline, not changed: ' ~ offline | join(', ') if offline | count > 0 else '' }}
